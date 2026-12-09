@@ -16,9 +16,9 @@ em [Evidências](#evidências).
 
 ```
 PR (título em Conventional Commits)
-  └─ CI obrigatório: testes do backend + build da imagem de produção + frontend
-       └─ merge (squash) na main
-            └─ Deploy (deploy.yml)
+  └─ CI: testes (backend + frontend) + SAST + dependências + scan de contêiner
+       └─ merge (squash) na main → CI de novo na main
+            └─ Deploy (deploy.yml), só se o CI passou
                  ├─ Frontend → Vercel           (produção real do app)
                  ├─ Migrations → Supabase       (produção real do app)
                  └─ API em container:
@@ -101,8 +101,11 @@ interna do compose), e as credenciais vêm de variáveis de ambiente.
 ## 3. Pipeline de CD
 
 Arquivo: [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml).
-Roda a cada push na `main` (ou seja, a cada PR mesclado, que já passou
-pelos checks obrigatórios do CI). Há um deploy por vez (`concurrency`).
+Roda quando o workflow **CI** termina com sucesso num push na `main`
+(gatilho `workflow_run`): testes, SAST, scan de dependências e scan de
+contêiner precisam passar antes de qualquer publicação. Todo checkout usa o
+commit que o CI aprovou. Há um deploy por vez (`concurrency`). Detalhes do
+CI DevSecOps no [README](../README.md#3-pipeline-devsecops).
 
 | Job | O que faz |
 |---|---|
