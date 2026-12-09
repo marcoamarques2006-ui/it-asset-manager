@@ -94,3 +94,8 @@ administradores:
   (CI, `.github/workflows/ci.yml`) precisam passar antes do merge —
   branch desatualizado em relação à `main` é bloqueado até re-rodar
   (`strict_required_status_checks_policy`).
+- Checks de segurança do mesmo workflow — `SAST (Semgrep + Bandit)`,
+  `Dependências (pip-audit + Trivy fs)` e `Contêiner (build + Trivy image + SBOM)` —
+  devem ser adicionados como obrigatórios no ruleset (Settings → Rules).
+  Mesmo sem isso, o Deploy só roda quando o CI inteiro passa na `main`
+  (gatilho `workflow_run` em `deploy.yml`).

@@ -46,6 +46,12 @@ LABEL org.opencontainers.image.title="it-asset-manager-api" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}"
 
+# Aplica as correções de segurança publicadas para os pacotes da imagem
+# base (o scan de container do CI barra CVEs HIGH/CRITICAL com correção).
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
+
 # Usuário sem privilégios. O código fica com dono root (só leitura pro app).
 RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
