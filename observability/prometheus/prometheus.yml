@@ -1,0 +1,19 @@
+# Prometheus: coleta as métricas da API (GET /metrics) a cada 5s.
+# O alvo "api:8000" é o nome do serviço no compose, então serve tanto para
+# o ambiente de dev (docker-compose.yml) quanto para a imagem versionada
+# (deploy/docker-compose.yml) — ver Makefile (make obs / make demo).
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: itam-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+        labels:
+          service: api
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
