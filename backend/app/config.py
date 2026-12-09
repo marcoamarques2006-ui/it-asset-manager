@@ -21,6 +21,14 @@ class Settings(BaseSettings):
 
     database_url: str
 
+    # OpenTelemetry -> Elastic. Desligado por padrão: só liga quando o
+    # endpoint é informado (CI e testes rodam sem enviar nada).
+    otel_exporter_otlp_endpoint: str = ""
+    # Formato "chave=valor,chave2=valor2". Contém credencial: vem de
+    # secret/.env, nunca do código. Ex.: Authorization=ApiKey xxxx
+    otel_exporter_otlp_headers: str = ""
+    otel_service_name: str = "itam-api"
+
 
 @lru_cache
 def get_settings() -> Settings:
