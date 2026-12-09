@@ -61,7 +61,7 @@ Mudança que quebra compatibilidade: acrescente `!` depois do tipo/escopo
 change no corpo do commit.
 
 O formato do **título do PR** é validado automaticamente
-(`.github/workflows/pr-title-lint.yml`) — PRs fora do padrão não passam no
+(`.github/workflows/pr-title-lint.yml`, em bash puro, sem action de terceiros) — PRs fora do padrão não passam no
 check obrigatório.
 
 O título do PR também **define a versão** que o merge vai gerar
@@ -94,3 +94,8 @@ administradores:
   (CI, `.github/workflows/ci.yml`) precisam passar antes do merge —
   branch desatualizado em relação à `main` é bloqueado até re-rodar
   (`strict_required_status_checks_policy`).
+- Checks de segurança do mesmo workflow — `SAST (Semgrep + Bandit)`,
+  `Dependências (pip-audit + Trivy fs)` e `Contêiner (build + Trivy image + SBOM)` —
+  devem ser adicionados como obrigatórios no ruleset (Settings → Rules).
+  Mesmo sem isso, o Deploy só roda quando o CI inteiro passa na `main`
+  (gatilho `workflow_run` em `deploy.yml`).

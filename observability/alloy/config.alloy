@@ -1,0 +1,55 @@
+// Grafana Alloy: lê os logs (stdout) dos containers do compose e envia
+// para o Loki. Substitui o Promtail, que chegou ao fim do suporte.
+//
+// A API escreve uma linha JSON por request (app/core/observability.py);
+// o nível do log vira label, e o resto é filtrável no Grafana com "| json".
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "compose" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "project"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.compose.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
+loki.process "json" {
+  forward_to = [loki.write.local.receiver]
+
+  // Linhas que não são JSON (ex.: logs do Postgres) passam sem alteração.
+  stage.json {
+    expressions = { level = "level" }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

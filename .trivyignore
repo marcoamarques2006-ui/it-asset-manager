@@ -1,0 +1,4 @@
+# Exceções do Trivy (riscos aceitos). Cada linha precisa de justificativa,
+# responsável e data de revisão — ver "Análise de riscos" no README.
+#
+# Formato: <ID>  # motivo | responsável | revisar em

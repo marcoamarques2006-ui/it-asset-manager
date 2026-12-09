@@ -1,15 +1,21 @@
 name: Deploy
 
+# Gate de segurança: o Deploy só começa quando o workflow CI (testes +
+# SAST + dependências + scan de contêiner) termina com SUCESSO num push
+# na main. CI vermelho = nada é publicado.
+#
+#   commit -> CI (testes/SAST/Trivy) -> Deploy (imagem + homologacao + producao)
+#
+# Como o gatilho é workflow_run, todo checkout usa o commit exato que o CI
+# aprovou (head_sha), e não "o que estiver na main agora".
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
 
-# So dispara depois do merge — codigo que chega aqui ja passou pelos
-# checks obrigatorios de ci.yml (branch protection cuida disso), entao
-# nao re-testamos, so publicamos.
-#
 # Dois trilhos independentes:
-#   1. Frontend (Vercel) + Supabase — producao real do app (inalterado)
+#   1. Frontend (Vercel) + Supabase — producao real do app
 #   2. API em container — versao SemVer -> imagem no GHCR + release ->
 #      homologacao -> producao (simulados, com rollback automatico)
 
@@ -22,12 +28,29 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  SHA: ${{ github.event.workflow_run.head_sha }}
+
 jobs:
+  gate:
+    name: Gate (CI aprovado)
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    steps:
+      - run: |
+          {
+            echo "### CI aprovado → deploy liberado"
+            echo "Commit: \`${SHA::7}\` — ${{ github.event.workflow_run.html_url }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   deploy-frontend:
+    needs: gate
     name: Deploy frontend (Vercel)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -62,6 +85,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 
   deploy-supabase:
+    needs: gate
     name: Deploy Supabase (migrations)
     runs-on: ubuntu-latest
     env:
@@ -70,6 +94,8 @@ jobs:
       SUPABASE_PROJECT_REF: uldqinjlhfrzunloigxw
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
 
       # Instala o Supabase CLI na versao fixada no package-lock.json. Sem
       # isso o npx baixava sempre a ultima versao (a 3.0.0 passou a tentar
@@ -84,20 +110,24 @@ jobs:
         run: npx supabase db push
 
   versao:
+    needs: gate
     name: API - calcula versao (SemVer)
     runs-on: ubuntu-latest
     outputs:
       versao: ${{ steps.v.outputs.versao }}
       imagem: ${{ steps.v.outputs.imagem }}
+      sha_curto: ${{ steps.v.outputs.sha_curto }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.SHA }}
           fetch-depth: 0 # historico + tags, para achar a ultima versao
 
       - id: v
         run: |
           versao=$(bash scripts/next-version.sh)
           echo "versao=$versao" >> "$GITHUB_OUTPUT"
+          echo "sha_curto=${SHA::7}" >> "$GITHUB_OUTPUT"
           echo "imagem=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/it-asset-manager-api" >> "$GITHUB_OUTPUT"
           echo "### Versao: v$versao" >> "$GITHUB_STEP_SUMMARY"
           echo "Commit: \`$(git log -1 --format=%s)\`" >> "$GITHUB_STEP_SUMMARY"
@@ -114,6 +144,8 @@ jobs:
       IMAGE: ${{ needs.versao.outputs.imagem }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
 
       - uses: docker/setup-buildx-action@v3
 
@@ -134,7 +166,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}},value=v${{ env.VERSAO }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSAO }}
-            type=sha,format=short
+            type=raw,value=sha-${{ needs.versao.outputs.sha_curto }}
             type=raw,value=latest
 
       - name: Build e push
@@ -147,7 +179,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APP_VERSION=${{ env.VERSAO }}
-            VCS_REF=${{ github.sha }}
+            VCS_REF=${{ env.SHA }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -160,7 +192,7 @@ jobs:
             exit 0
           fi
           gh release create "v$VERSAO" \
-            --target "$GITHUB_SHA" \
+            --target "$SHA" \
             --title "v$VERSAO" \
             --generate-notes \
             --notes "Imagem: \`$IMAGE:$VERSAO\`"
@@ -185,6 +217,7 @@ jobs:
       ambiente: homologacao
       versao: ${{ needs.versao.outputs.versao }}
       imagem: ${{ needs.versao.outputs.imagem }}
+      ref: ${{ github.event.workflow_run.head_sha }}
     # Sem "inherit" o workflow chamado nao enxerga os secrets do environment
     # (POSTGRES_PASSWORD/SECRET_KEY de homologacao/producao).
     secrets: inherit
@@ -200,4 +233,5 @@ jobs:
       ambiente: producao
       versao: ${{ needs.versao.outputs.versao }}
       imagem: ${{ needs.versao.outputs.imagem }}
+      ref: ${{ github.event.workflow_run.head_sha }}
     secrets: inherit

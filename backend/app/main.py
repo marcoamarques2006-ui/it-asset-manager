@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.observability import DATABASE_UP, setup_observability
 from app.database import get_db
 from app.modules.devices.router import router as devices_router
 from app.modules.software.router import router as software_router
@@ -21,6 +22,9 @@ from app.modules.software.router import router as software_router
 settings = get_settings()
 
 app = FastAPI(title="IT Asset Manager", version=settings.app_version)
+
+# Logs JSON + métricas Prometheus (GET /metrics). Ver app/core/observability.py.
+setup_observability(app, version=settings.app_version, env=settings.app_env)
 
 # Libera o frontend de dev (Vite/TanStack Start em outra porta) a chamar a API.
 app.add_middleware(
@@ -51,10 +55,12 @@ def health_check(db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
     except SQLAlchemyError:
+        DATABASE_UP.set(0)
         return JSONResponse(
             status_code=503,
             content={"status": "error", "database": "unreachable", "version": settings.app_version},
         )
+    DATABASE_UP.set(1)
     return {"status": "ok", "database": "ok", "version": settings.app_version}
 
 

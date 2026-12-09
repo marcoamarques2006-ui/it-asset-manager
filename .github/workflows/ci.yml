@@ -1,10 +1,31 @@
 name: CI
 
+# Pipeline DevSecOps: roda em todo PR e em todo push na main.
+#   testes        -> Backend (make test) + Frontend
+#   SAST          -> Semgrep + Bandit (+ SonarQube, se SONAR_TOKEN existir)
+#   dependências  -> pip-audit + Trivy fs (CVEs, segredos e misconfig)
+#   contêiner     -> build da imagem de produção + Trivy image + SBOM
+# Qualquer job vermelho na main impede o Deploy (deploy.yml só roda quando
+# este workflow termina com sucesso). Os achados vão para a aba Security
+# (code scanning) em SARIF e para o resumo de cada execução.
+
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Versões fixadas de propósito: ferramentas de segurança também são
+  # cadeia de suprimentos (ver "Análise de riscos" no README).
+  TRIVY_IMAGE: aquasec/trivy:0.65.0
+  SEMGREP_VERSION: "1.188.0"
+  BANDIT_VERSION: "1.9.4"
+  PIP_AUDIT_VERSION: "2.10.1"
 
 jobs:
   backend-tests:
@@ -44,6 +65,12 @@ jobs:
       - name: Roda os testes (make test)
         run: docker compose exec -T api pytest -v
 
+      - name: Telemetria exposta (GET /metrics)
+        run: |
+          curl -sf http://localhost:8000/health > /dev/null
+          curl -sf http://localhost:8000/metrics | tee metrics.txt | grep -E '^(http_requests_total|app_info|app_database_up)' 
+          grep -q 'app_database_up 1.0' metrics.txt
+
       - name: Logs dos serviços (se algo falhar acima)
         if: failure()
         run: docker compose logs
@@ -76,3 +103,177 @@ jobs:
 
       - name: Testes (Vitest)
         run: bunx vitest run
+
+  sast:
+    name: SAST (Semgrep + Bandit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # publicar SARIF na aba Security
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instala as ferramentas
+        run: pip install "semgrep==$SEMGREP_VERSION" "bandit[sarif]==$BANDIT_VERSION"
+
+      - name: Bandit (Python)
+        run: |
+          bandit -r backend/app -x backend/app/tests -f sarif -o bandit.sarif --exit-zero
+          # Gate: falha com qualquer achado de severidade média ou alta.
+          bandit -r backend/app -x backend/app/tests -ll
+
+      - name: Semgrep (Python, TypeScript/React, Dockerfile, segredos)
+        run: |
+          semgrep scan --metrics off \
+            --config p/python --config p/typescript --config p/react \
+            --config p/dockerfile --config p/secrets \
+            --exclude frontend/src/components/ui --exclude frontend/src/routeTree.gen.ts \
+            --sarif --output semgrep.sarif
+          erros=$(jq '[.runs[].results[] | select(.level == "error")] | length' semgrep.sarif)
+          total=$(jq '[.runs[].results[]] | length' semgrep.sarif)
+          {
+            echo "### Semgrep"
+            echo "Achados: **$total** (bloqueantes, severidade ERROR: **$erros**)"
+            echo
+            jq -r '.runs[].results[] | "- `\(.level)` \(.ruleId) — \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"' semgrep.sarif
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Gate: só severidade ERROR barra o pipeline; WARNING/INFO ficam
+          # registrados na aba Security para triagem.
+          test "$erros" -eq 0
+
+      - name: Publica SARIF do Bandit
+        if: always() && hashFiles('bandit.sarif') != ''
+        continue-on-error: true # code scanning pode estar desligado no repo
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: bandit.sarif
+          category: bandit
+
+      - name: Publica SARIF do Semgrep
+        if: always() && hashFiles('semgrep.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  sonarqube:
+    name: SonarQube (SonarCloud)
+    runs-on: ubuntu-latest
+    # Opcional: só analisa se o secret SONAR_TOKEN estiver configurado
+    # (sonarcloud.io, gratuito para repositório público). Sem ele o job
+    # passa e avisa no resumo. Configuração em sonar-project.properties.
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Sem SONAR_TOKEN
+        if: env.SONAR_TOKEN == ''
+        run: echo "SonarQube não configurado (secret SONAR_TOKEN ausente) — análise pulada." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v4
+        if: env.SONAR_TOKEN != ''
+        with:
+          fetch-depth: 0 # blame/histórico para o "new code" do Sonar
+
+      - name: Análise SonarQube
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+
+  dependencias:
+    name: Dependências (pip-audit + Trivy fs)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: pip-audit (dependências Python)
+        run: |
+          pip install "pip-audit==$PIP_AUDIT_VERSION"
+          pip-audit -r backend/requirements.txt --desc
+
+      - name: Cache do banco de vulnerabilidades do Trivy
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
+
+      - name: Trivy fs (lockfiles, segredos e Dockerfile)
+        run: |
+          trivy() {
+            docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" "$@"
+          }
+          opts=(fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore)
+          trivy "${opts[@]}" --format sarif --output trivy-fs.sarif .
+          trivy "${opts[@]}" --format table --output trivy-fs.txt .
+          { echo "### Trivy fs (HIGH/CRITICAL com correção disponível)"; echo '```'; cat trivy-fs.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Gate
+          trivy "${opts[@]}" --exit-code 1 --quiet .
+
+      - name: Publica SARIF do Trivy fs
+        if: always() && hashFiles('trivy-fs.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+  container:
+    name: Contêiner (build + Trivy image + SBOM)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build da imagem de produção
+        run: docker build --target runtime --build-arg APP_VERSION=ci-${{ github.sha }} -t itam-api:scan ./backend
+
+      - name: Cache do banco de vulnerabilidades do Trivy
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
+
+      - name: Trivy image (SO + pacotes Python da imagem)
+        run: |
+          trivy() {
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src" -w /src \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" "$@"
+          }
+          opts=(image --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore)
+          trivy "${opts[@]}" --format sarif --output trivy-image.sarif itam-api:scan
+          trivy "${opts[@]}" --format table --output trivy-image.txt itam-api:scan
+          trivy image --format cyclonedx --output sbom-itam-api.cdx.json itam-api:scan
+          { echo "### Trivy image (HIGH/CRITICAL com correção disponível)"; echo '```'; cat trivy-image.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Gate
+          trivy "${opts[@]}" --exit-code 1 --quiet itam-api:scan
+
+      - name: SBOM (CycloneDX) como artefato
+        if: always() && hashFiles('sbom-itam-api.cdx.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-itam-api
+          path: sbom-itam-api.cdx.json
+
+      - name: Publica SARIF do Trivy image
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
