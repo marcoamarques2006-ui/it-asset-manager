@@ -1,35 +1,38 @@
 name: PR title lint
 
+# Valida o título do PR em Conventional Commits (ele vira o commit de
+# squash na main e define a versão SemVer). Feito em bash puro, sem action
+# de terceiros: menos cadeia de suprimentos e nada que possa sumir do
+# marketplace (a action usada antes passou a falhar no startup).
+#
+# O título entra por variável de ambiente, nunca interpolado no script,
+# para não abrir brecha de injeção de comando.
+
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
-  pull-requests: read
+  contents: read
 
 jobs:
   semantic-pull-request:
     name: Semantic Pull Request
     runs-on: ubuntu-latest
     steps:
-      - uses: amannn/action-semantic-pull-request@v5
+      - name: Valida o título
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          types: |
-            feat
-            fix
-            docs
-            style
-            refactor
-            perf
-            test
-            build
-            ci
-            chore
-            revert
-          requireScope: false
-          subjectPattern: ^(?![A-Z]).+$
-          subjectPatternError: >
-            O assunto do PR deve começar com letra minúscula (Conventional
-            Commits), ex.: "feat(devices): adiciona filtro por status".
+          TITULO: ${{ github.event.pull_request.title }}
+        run: |
+          tipos='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+          if [[ ! "$TITULO" =~ ^($tipos)(\([a-z0-9._/-]+\))?!?:\ (.+)$ ]]; then
+            echo "::error::Título fora do padrão Conventional Commits: '$TITULO'"
+            echo "Formato: <tipo>(<escopo opcional>): <descrição>, tipos: ${tipos//|/, }"
+            exit 1
+          fi
+          assunto="${BASH_REMATCH[3]}"
+          if [[ "$assunto" =~ ^[A-Z] ]]; then
+            echo "::error::O assunto do PR deve começar com letra minúscula, ex.: \"feat(devices): adiciona filtro por status\""
+            exit 1
+          fi
+          echo "Título OK: $TITULO"

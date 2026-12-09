@@ -61,7 +61,7 @@ Mudança que quebra compatibilidade: acrescente `!` depois do tipo/escopo
 change no corpo do commit.
 
 O formato do **título do PR** é validado automaticamente
-(`.github/workflows/pr-title-lint.yml`) — PRs fora do padrão não passam no
+(`.github/workflows/pr-title-lint.yml`, em bash puro, sem action de terceiros) — PRs fora do padrão não passam no
 check obrigatório.
 
 O título do PR também **define a versão** que o merge vai gerar
