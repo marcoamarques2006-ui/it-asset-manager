@@ -250,6 +250,37 @@ Nada é configurado à mão: subir a stack já traz o dashboard pronto.
 Uma anotação roxa marca no gráfico o momento em que uma **versão nova**
 entra no ar, o que liga o deploy aos efeitos dele nas métricas.
 
+### OpenTelemetry → Elastic
+
+Além do Prometheus/Loki, a API envia **traces, métricas e logs** via
+OpenTelemetry (protocolo OTLP/HTTP) para o ambiente Elastic da disciplina.
+Código em [`backend/app/core/tracing.py`](backend/app/core/tracing.py).
+
+| Sinal | Origem | No Elastic (Kibana → Observability) |
+|---|---|---|
+| Traces | uma span por requisição (`opentelemetry-instrumentation-fastapi`) | APM → Services → `itam-api` → Transactions |
+| Métricas | duração e contagem de requisições HTTP | APM / Metrics |
+| Logs | os mesmos logs JSON do logger `itam`, com `trace_id` e `span_id` | Logs → Stream (clique no log para abrir o trace) |
+
+O envio é **opcional e desligado por padrão**: só liga quando
+`OTEL_EXPORTER_OTLP_ENDPOINT` está definido, então CI e testes não enviam nada.
+
+| Variável | Descrição |
+|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | URL OTLP do Elastic (dados da Aula 16) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `Authorization=ApiKey <chave>` ou `Authorization=Bearer <token>` |
+| `OTEL_SERVICE_NAME` | nome do serviço no Elastic (padrão `itam-api`) |
+
+Em dev vão no `.env` (que não é commitado). Em homologação/produção são
+**secrets do environment** do GitHub (`OTEL_EXPORTER_OTLP_ENDPOINT` e
+`OTEL_EXPORTER_OTLP_HEADERS`), repassados por `deploy-ambiente.yml` →
+`deploy.sh` → `deploy/docker-compose.yml`. Nenhuma credencial no código.
+
+Para testar: preencha as variáveis no `.env`, rode `make up`, gere tráfego
+(`make trafego`) e procure o serviço `itam-api` no Kibana. Os testes em
+[`test_tracing.py`](backend/app/tests/test_tracing.py) cobrem o parse do
+header e o modo desligado.
+
 ## 5. Execução local
 
 **Pré-requisitos:** Docker com Docker Compose v2, `make` e `curl`.

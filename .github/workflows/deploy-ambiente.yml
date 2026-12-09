@@ -72,6 +72,8 @@ jobs:
         env:
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          OTEL_EXPORTER_OTLP_ENDPOINT: ${{ secrets.OTEL_EXPORTER_OTLP_ENDPOINT }}
+          OTEL_EXPORTER_OTLP_HEADERS: ${{ secrets.OTEL_EXPORTER_OTLP_HEADERS }}
           SIMULAR_FALHA: ${{ vars.SIMULAR_FALHA }}
           SEM_MIGRACAO: ${{ inputs.sem_migracao }}
           ANTERIOR: ${{ steps.atual.outputs.versao }}

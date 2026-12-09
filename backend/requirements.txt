@@ -8,3 +8,7 @@ pydantic-settings==2.16.4
 python-dotenv==1.2.4
 # Observabilidade: metricas no formato Prometheus em GET /metrics
 prometheus-client==0.26.0
+# Telemetria OpenTelemetry -> Elastic (traces, métricas e logs via OTLP/HTTP)
+opentelemetry-sdk==1.45.3
+opentelemetry-exporter-otlp-proto-http==1.45.3
+opentelemetry-instrumentation-fastapi==0.66b3

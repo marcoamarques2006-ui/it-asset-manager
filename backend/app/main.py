@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.observability import DATABASE_UP, setup_observability
+from app.core.tracing import setup_opentelemetry
 from app.database import get_db
 from app.modules.devices.router import router as devices_router
 from app.modules.software.router import router as software_router
@@ -25,6 +26,17 @@ app = FastAPI(title="IT Asset Manager", version=settings.app_version)
 
 # Logs JSON + métricas Prometheus (GET /metrics). Ver app/core/observability.py.
 setup_observability(app, version=settings.app_version, env=settings.app_env)
+
+# OpenTelemetry (traces + métricas + logs) enviados ao Elastic. No-op se
+# OTEL_EXPORTER_OTLP_ENDPOINT não estiver definido. Ver app/core/tracing.py.
+setup_opentelemetry(
+    app,
+    endpoint=settings.otel_exporter_otlp_endpoint,
+    headers=settings.otel_exporter_otlp_headers,
+    service_name=settings.otel_service_name,
+    version=settings.app_version,
+    env=settings.app_env,
+)
 
 # Libera o frontend de dev (Vite/TanStack Start em outra porta) a chamar a API.
 app.add_middleware(

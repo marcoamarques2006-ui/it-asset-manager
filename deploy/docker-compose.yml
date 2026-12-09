@@ -54,6 +54,9 @@ services:
       APP_DEBUG: "false"
       SECRET_KEY: ${SECRET_KEY:?defina SECRET_KEY}
       DATABASE_URL: postgresql+psycopg://itam:${POSTGRES_PASSWORD}@db:5432/itam
+      # Telemetria -> Elastic (opcional; vazio = desligado). Secrets do environment.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:
